@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -35,3 +39,50 @@ jobs:
       - name: Testy (testthat)
         shell: Rscript {0}
         run: testthat::test_local(reporter = "progress", stop_on_failure = TRUE)
+      - uses: quarto-dev/quarto-actions/setup@v2
+        with:
+          version: 1.11.9
+      - name: Render reportu (Quarto)
+        run: |
+          quarto render report/index.qmd
+          mkdir -p _site
+          cp report/index.html _site/index.html
+      - name: Smoke test reportu
+        run: |
+          set -e
+          f=_site/index.html
+          test "$(stat -c %s "$f")" -gt 200000   # report s vloženými grafy
+          grep -q "Počasí v Česku 1950–2025" "$f"
+          grep -q "Tropické a mrazové dny" "$f"
+          grep -q "Open-Meteo.com" "$f"
+          # inline čísla se opravdu dopočítala (trend v Praze, např. „0,35 °C za deset let“)
+          grep -Eq "[0-9],[0-9]{2} °C za deset let" "$f"
+          echo "Grafů v reportu: $(grep -o '<img' "$f" | wc -l)" | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$(grep -o '<img' "$f" | wc -l)" -ge 10
+      - uses: actions/upload-pages-artifact@v5
+        if: github.event_name != 'pull_request'
+        with:
+          path: _site
+
+  deploy:
+    needs: check
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
+      - name: Ověření nasazeného reportu
+        run: |
+          for i in 1 2 3 4 5 6; do
+            if curl -fsS "${{ steps.deployment.outputs.page_url }}" | grep -q "Počasí v Česku"; then
+              echo "Report je dostupný"; exit 0
+            fi
+            sleep 10
+          done
+          echo "Report není dostupný" >&2; exit 1

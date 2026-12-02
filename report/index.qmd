@@ -1,0 +1,482 @@
+---
+title: "Počasí v Česku 1950–2025"
+subtitle: "Dlouhodobé změny teploty a srážek v pěti městech podle reanalýzy ERA5"
+lang: cs
+format:
+  html:
+    toc: true
+    toc-depth: 2
+    toc-title: "Obsah"
+    embed-resources: true
+    code-fold: true
+    code-summary: "Kód"
+    code-tools: false
+    theme: cosmo
+    fig-width: 9
+    fig-height: 5
+    fig-dpi: 110
+    fig-align: center
+execute:
+  echo: true
+  warning: false
+  message: false
+---
+
+```{r}
+#| label: setup
+#| code-summary: "Načtení dat a nastavení grafů"
+library(czweather)
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+
+city_levels <- cz_cities()$city
+weather <- read_weather("../data/weather_daily.csv") |>
+  mutate(city = factor(city, levels = city_levels))
+first_year <- min(weather$year)
+last_year <- max(weather$year)
+
+city_colors <- c(
+  "Praha" = "#0072B2", "Brno" = "#D55E00", "Ostrava" = "#009E73",
+  "Plzeň" = "#CC79A7", "České Budějovice" = "#E69F00"
+)
+month_labels <- c(
+  "led", "úno", "bře", "dub", "kvě", "čvn", "čvc", "srp", "zář", "říj", "lis", "pro"
+)
+data_caption <- "Data: Open-Meteo.com (ERA5, CC BY 4.0)"
+
+decade_label <- function(decade, last = last_year) {
+  end <- pmin(decade + 9, last)
+  paste0(decade, "–", substr(end, 3, 4))
+}
+format_p <- function(p) ifelse(p < 0.001, "< 0,001", format_cz(p, 3))
+
+theme_set(
+  theme_minimal(base_size = 12) +
+    theme(
+      legend.position = "bottom",
+      panel.grid.minor = element_blank(),
+      plot.title.position = "plot",
+      plot.caption = element_text(color = "grey40", size = 9)
+    )
+)
+```
+
+Report zkoumá, jak se za posledních `r last_year - first_year + 1` let změnilo počasí v Praze,
+Brně, Ostravě, Plzni a Českých Budějovicích: jak rychle roste teplota, o kolik jsou poslední
+roky teplejší než klimatický normál 1961–1990, kolik přibylo tropických a ubylo mrazových dní
+a jestli se mění srážky. Veškerý výpočet je v testovaných funkcích balíčku
+[`czweather`](https://github.com/neubauerlukas207-cell/r-weather-analysis/tree/main/R),
+report je jen skládá dohromady. Kód každého grafu jde rozbalit.
+
+## Data
+
+```{r}
+#| label: data-overview
+coords <- cz_cities()
+overview <- weather |>
+  summarise(
+    from = min(date),
+    to = max(date),
+    days = n(),
+    missing_t = sum(is.na(tmean)),
+    missing_p = sum(is.na(precip)),
+    .by = city
+  )
+idx <- match(as.character(overview$city), coords$city)
+knitr::kable(
+  data.frame(
+    overview$city,
+    paste0(format_cz(coords$latitude[idx], 2), " N, ", format_cz(coords$longitude[idx], 2), " E"),
+    paste(format(overview$from, "%d. %m. %Y"), "–", format(overview$to, "%d. %m. %Y")),
+    format_cz(overview$days, 0),
+    overview$missing_t,
+    overview$missing_p
+  ),
+  col.names = c("Město", "Souřadnice", "Období", "Dní", "Chybí teplota", "Chybí srážky"),
+  align = "llrrrr"
+)
+```
+
+Denní maximum, minimum a průměr teploty ve 2 m a denní úhrn srážek pocházejí z reanalýzy
+**ERA5** (ECMWF / Copernicus), kterou zdarma zpřístupňuje
+[Open-Meteo Historical Weather API](https://open-meteo.com/en/docs/historical-weather-api).
+Reanalýza kombinuje historická měření s numerickým modelem, takže dává souvislou řadu bez
+výpadků a změn přístrojů. Hodnota ale popisuje celou buňku mřížky 0,25° (zhruba 28 × 18 km),
+ne konkrétní meteorologickou stanici – viz [omezení](#omezení).
+
+Data stahuje skript
+[`data-raw/download_weather.R`](https://github.com/neubauerlukas207-cell/r-weather-analysis/blob/main/data-raw/download_weather.R)
+po desetiletých blocích (kvůli limitu API) a po vyčištění funkcí `clean_weather()` je ukládá
+do `data/weather_daily.csv`, který je součástí repozitáře. Report proto nepotřebuje síť a dá
+se kdykoli znovu vyrenderovat se stejným výsledkem.
+
+## Průměrná roční teplota
+
+```{r}
+#| label: annual-temperature
+#| fig-height: 6
+annual <- annual_summary(weather)
+
+ggplot(annual, aes(year, tmean)) +
+  geom_point(aes(color = city), size = 1.2, alpha = 0.7, show.legend = FALSE) +
+  geom_smooth(method = "loess", formula = y ~ x, span = 0.4, color = "grey15",
+              fill = "grey70", linewidth = 0.8) +
+  geom_smooth(method = "lm", formula = y ~ x, se = FALSE, color = "#B2182B",
+              linetype = "dashed", linewidth = 0.6) +
+  facet_wrap(~city, ncol = 3) +
+  scale_color_manual(values = city_colors) +
+  labs(
+    x = NULL, y = "Průměrná roční teplota (°C)",
+    title = "Průměrná roční teplota",
+    caption = paste("Plná čára: LOESS (span 0,4) s 95% pásem, čárkovaně: lineární regrese.",
+                    data_caption)
+  )
+```
+
+```{r}
+#| label: temperature-trends
+trend_all <- trend_summary(annual, "tmean")
+trend_recent <- trend_summary(filter(annual, year >= 1981), "tmean")
+praha_all <- trend_all[trend_all$city == "Praha", ]
+praha_recent <- trend_recent[trend_recent$city == "Praha", ]
+
+knitr::kable(
+  data.frame(
+    trend_all$city,
+    paste0(format_cz(trend_all$slope, 2, sign = TRUE), " (", format_cz(trend_all$lower, 2),
+           " až ", format_cz(trend_all$upper, 2), ")"),
+    format_cz(trend_all$sen_slope, 2, sign = TRUE),
+    format_cz(trend_all$tau, 2),
+    format_p(trend_all$p_value),
+    format_cz(trend_recent$slope, 2, sign = TRUE)
+  ),
+  col.names = c("Město", paste0("Lineární trend ", trend_all$years[1], " (95% CI)"),
+                "Senův sklon", "Kendallovo τ", "p (Mann-Kendall)",
+                paste0("Lineární trend ", trend_recent$years[1])),
+  align = "lrrrrr",
+  caption = "Změna průměrné roční teploty ve °C za 10 let"
+)
+```
+
+Průměrná roční teplota v Praze roste o **`r format_cz(praha_all$slope, 2)` °C za deset let**
+(`r praha_all$years`), od roku 1981 ale o **`r format_cz(praha_recent$slope, 2)` °C za deset
+let** – oteplování se zrychlilo, což je vidět i na zakřivení křivky LOESS. Mann-Kendallův test
+nezávislý na rozdělení dat potvrzuje rostoucí trend ve všech městech (p `r format_p(max(trend_all$p_value))`
+i v nejméně výrazném případě) a Senův sklon, odolný vůči extrémním rokům, vychází prakticky
+stejně jako lineární regrese.
+
+```{r}
+#| label: monthly-trends
+#| fig-height: 3.6
+monthly <- monthly_means(weather, "tmean")
+month_trends <- monthly |>
+  filter(year >= 1981) |>
+  summarise(slope = linear_trend(year, value)$slope, .by = c(city, month))
+
+ggplot(month_trends, aes(factor(month, labels = month_labels), city, fill = slope)) +
+  geom_tile(color = "white") +
+  geom_text(aes(label = format_cz(slope, 1)), size = 3.2) +
+  scale_fill_gradient2(low = "#2166AC", mid = "white", high = "#B2182B", midpoint = 0,
+                       name = "°C / 10 let") +
+  scale_y_discrete(limits = rev) +
+  labs(x = NULL, y = NULL, title = "Které měsíce se otepluji nejrychleji (trend 1981–současnost)",
+       caption = data_caption) +
+  theme(panel.grid = element_blank(), legend.position = "right")
+```
+
+```{r}
+#| label: fastest-month
+praha_months <- filter(month_trends, city == "Praha") |> arrange(desc(slope))
+```
+
+V Praze se od roku 1981 nejrychleji otepluje **`r month_labels[praha_months$month[1]]`**
+(`r format_cz(praha_months$slope[1], 1, sign = TRUE)` °C za deset let) a
+**`r month_labels[praha_months$month[2]]`**, nejpomaleji
+**`r month_labels[praha_months$month[12]]`**
+(`r format_cz(praha_months$slope[12], 1, sign = TRUE)` °C). Měsíční průměry jsou ale mnohem
+proměnlivější než roční, takže jednotlivé měsíční trendy mají široké intervaly spolehlivosti.
+
+## Odchylky od normálu 1961–1990
+
+Klimatický normál je průměr za třicetileté referenční období. Funkce `compute_anomalies()`
+spočítá pro každé město a kalendářní měsíc průměr let 1961–1990 a od každého dne ho odečte;
+roční odchylka je průměr denních odchylek.
+
+```{r}
+#| label: anomalies
+#| fig-height: 3.2
+anom <- compute_anomalies(weather, "tmean", ref_period = c(1961, 1990), by = "month")
+annual_anom <- anom |>
+  summarise(anomaly = mean(anomaly, na.rm = TRUE), .by = c(city, year))
+limit <- max(abs(annual_anom$anomaly))
+
+ggplot(annual_anom, aes(year, city, fill = anomaly)) +
+  geom_tile() +
+  scale_fill_gradient2(low = "#2166AC", mid = "white", high = "#B2182B", midpoint = 0,
+                       limits = c(-limit, limit), name = "Odchylka (°C)") +
+  scale_x_continuous(expand = c(0, 0), breaks = seq(1950, 2020, 10)) +
+  scale_y_discrete(limits = rev) +
+  labs(x = NULL, y = NULL, title = "Teplotní pruhy: odchylka roku od normálu 1961–1990",
+       caption = data_caption) +
+  theme(panel.grid = element_blank(), legend.position = "right")
+```
+
+```{r}
+#| label: anomalies-praha
+praha_anom <- filter(annual_anom, city == "Praha")
+recent_anom <- mean(praha_anom$anomaly[praha_anom$year > last_year - 10])
+warmest <- head(arrange(praha_anom, desc(anomaly)), 5)
+
+ggplot(praha_anom, aes(year, anomaly, fill = anomaly > 0)) +
+  geom_col(width = 0.85) +
+  geom_hline(yintercept = 0, color = "grey30") +
+  scale_fill_manual(values = c("TRUE" = "#B2182B", "FALSE" = "#2166AC"), guide = "none") +
+  scale_x_continuous(breaks = seq(1950, 2020, 10)) +
+  labs(x = NULL, y = "Odchylka (°C)", title = "Praha: odchylka roční teploty od normálu 1961–1990",
+       caption = data_caption)
+```
+
+Posledních deset let (`r last_year - 9`–`r last_year`) bylo v Praze v průměru o
+**`r format_cz(recent_anom, 1)` °C teplejších** než normál 1961–1990. Nejteplejší roky celé řady
+jsou `r paste(warmest$year, collapse = ", ")`.
+
+```{r}
+#| label: anomalies-heatmap
+#| fig-height: 4
+praha_monthly <- anom |>
+  filter(city == "Praha") |>
+  summarise(anomaly = mean(anomaly, na.rm = TRUE), .by = c(year, month))
+
+ggplot(praha_monthly, aes(year, factor(month, levels = 12:1, labels = rev(month_labels)),
+                          fill = anomaly)) +
+  geom_tile() +
+  scale_fill_gradient2(low = "#2166AC", mid = "white", high = "#B2182B", midpoint = 0,
+                       limits = c(-6, 6), oob = scales::squish, name = "°C") +
+  scale_x_continuous(expand = c(0, 0), breaks = seq(1950, 2020, 10)) +
+  labs(x = NULL, y = NULL, title = "Praha: odchylka každého měsíce od normálu 1961–1990",
+       caption = paste("Odchylky nad ±6 °C jsou zobrazené sytou barvou.", data_caption)) +
+  theme(panel.grid = element_blank(), legend.position = "right")
+```
+
+## Tropické a mrazové dny
+
+Typy dní podle definic ČHMÚ: **tropický den** má maximum alespoň 30 °C, **tropická noc**
+minimum alespoň 20 °C, **mrazový den** minimum pod 0 °C a **ledový den** maximum pod 0 °C.
+Poslední dekáda je neúplná (`r decade_label(2020)`), proto graf ukazuje průměrný počet dní za
+rok, ne součet za dekádu.
+
+```{r}
+#| label: day-types
+#| fig-height: 6.5
+shown_types <- c("Tropické dny", "Tropické noci", "Mrazové dny", "Ledové dny")
+by_decade <- count_day_types(weather, "decade") |>
+  mutate(decade_label = decade_label(decade))
+
+by_decade |>
+  filter(label %in% shown_types) |>
+  mutate(label = factor(label, levels = shown_types)) |>
+  ggplot(aes(decade_label, days_per_year, fill = city)) +
+  geom_col(position = position_dodge(width = 0.8), width = 0.75) +
+  facet_wrap(~label, scales = "free_y", ncol = 2) +
+  scale_fill_manual(values = city_colors, name = NULL) +
+  labs(x = NULL, y = "Průměrný počet dní za rok", title = "Typy dní po dekádách",
+       caption = data_caption) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+```
+
+```{r}
+#| label: day-types-praha
+by_year <- count_day_types(weather, "year")
+praha_days <- function(day_type, years, counts = by_year) {
+  rows <- counts$city == "Praha" & counts$type == day_type & counts$year %in% years
+  mean(counts$days[rows])
+}
+normal_years <- 1961:1990
+recent_years <- (last_year - 9):last_year
+
+by_decade |>
+  filter(city == "Praha") |>
+  select(decade_label, label, days_per_year) |>
+  pivot_wider(names_from = label, values_from = days_per_year) |>
+  mutate(across(-decade_label, function(x) format_cz(x, 1))) |>
+  rename(Dekáda = decade_label) |>
+  knitr::kable(align = "lrrrrr", caption = "Praha: průměrný počet dní za rok")
+```
+
+V Praze bylo v letech 1961–1990 v průměru
+**`r format_cz(praha_days("tropical", normal_years), 1)` tropického dne** ročně, v letech
+`r min(recent_years)`–`r max(recent_years)` už
+**`r format_cz(praha_days("tropical", recent_years), 1)`**. Mrazových dní naopak ubylo
+z `r format_cz(praha_days("frost", normal_years), 0)` na
+`r format_cz(praha_days("frost", recent_years), 0)` za rok. Absolutní počty tropických dní jsou
+nižší než na městských stanicích (Klementinum), protože reanalýza průměruje větší území včetně
+okolní krajiny – relativní změna je ale stejně výrazná.
+
+## Sezónní dekompozice (STL)
+
+Měsíční průměrné teploty v Praze rozkládá metoda STL (*Seasonal and Trend decomposition using
+Loess*) na sezónní složku, dlouhodobý trend a zbytek. Sezónní okno 13 let dovoluje, aby se tvar
+ročního chodu pomalu měnil; robustní varianta omezuje vliv extrémních měsíců.
+
+```{r}
+#| label: stl-praha
+#| fig-height: 7
+praha_stl <- stl_components(monthly_ts(weather, "Praha"), s_window = 13)
+
+praha_stl |>
+  pivot_longer(-date, names_to = "component", values_to = "value") |>
+  mutate(component = factor(
+    component,
+    levels = c("observed", "seasonal", "trend", "remainder"),
+    labels = c("Měsíční průměr", "Sezónní složka", "Trend", "Zbytek")
+  )) |>
+  ggplot(aes(date, value)) +
+  geom_line(linewidth = 0.3, color = "grey20") +
+  facet_wrap(~component, ncol = 1, scales = "free_y") +
+  labs(x = NULL, y = "°C", title = "Praha: STL rozklad měsíční průměrné teploty",
+       caption = data_caption)
+```
+
+```{r}
+#| label: stl-trends
+stl_trends <- bind_rows(lapply(city_levels, function(cty) {
+  parts <- stl_components(monthly_ts(weather, cty), s_window = 13)
+  data.frame(city = cty, date = parts$date, trend = parts$trend)
+})) |>
+  mutate(city = factor(city, levels = city_levels))
+praha_trend_start <- mean(praha_stl$trend[format(praha_stl$date, "%Y") == first_year])
+praha_trend_end <- mean(praha_stl$trend[format(praha_stl$date, "%Y") == last_year])
+
+ggplot(stl_trends, aes(date, trend, color = city)) +
+  geom_line(linewidth = 0.7) +
+  scale_color_manual(values = city_colors, name = NULL) +
+  labs(x = NULL, y = "Trendová složka (°C)", title = "Trendová složka STL ve všech městech",
+       caption = data_caption)
+```
+
+Trendová složka v Praze se posunula z `r format_cz(praha_trend_start, 1)` °C
+(`r first_year`) na `r format_cz(praha_trend_end, 1)` °C (`r last_year`). Všechna města se
+oteplují souběžně, liší se hlavně úrovní – České Budějovice a Plzeň jsou díky vyšší nadmořské
+výšce buněk mřížky chladnější než Brno nebo Praha.
+
+## Srážky
+
+```{r}
+#| label: precipitation
+#| fig-height: 6
+ggplot(annual, aes(year, precip)) +
+  geom_col(aes(fill = city), alpha = 0.75, show.legend = FALSE) +
+  geom_smooth(method = "loess", formula = y ~ x, span = 0.4, color = "grey15",
+              fill = "grey70", linewidth = 0.8) +
+  facet_wrap(~city, ncol = 3) +
+  scale_fill_manual(values = city_colors) +
+  labs(x = NULL, y = "Roční úhrn srážek (mm)", title = "Roční úhrn srážek",
+       caption = paste("Čára: LOESS (span 0,4) s 95% pásem.", data_caption))
+```
+
+```{r}
+#| label: precipitation-trends
+precip_trend <- trend_summary(annual, "precip")
+period_mean <- function(years, data = annual) {
+  data |>
+    filter(year %in% years) |>
+    summarise(precip = mean(precip), .by = city) |>
+    arrange(city)
+}
+normal_precip <- period_mean(1961:1990)
+recent_precip <- period_mean(1991:2020)
+
+knitr::kable(
+  data.frame(
+    precip_trend$city,
+    format_cz(normal_precip$precip, 0),
+    format_cz(recent_precip$precip, 0),
+    format_cz(precip_trend$slope, 1, sign = TRUE),
+    format_cz(precip_trend$sen_slope, 1, sign = TRUE),
+    format_p(precip_trend$p_value)
+  ),
+  col.names = c("Město", "Průměr 1961–1990 (mm)", "Průměr 1991–2020 (mm)",
+                "Trend (mm / 10 let)", "Senův sklon", "p (Mann-Kendall)"),
+  align = "lrrrrr",
+  caption = "Roční úhrny srážek a jejich trend"
+)
+```
+
+```{r}
+#| label: precipitation-months
+#| fig-height: 6
+monthly_precip <- weather |>
+  summarise(precip = sum(precip, na.rm = TRUE), .by = c(city, year, month))
+precip_normals <- bind_rows(
+  filter(monthly_precip, between(year, 1961, 1990)) |> mutate(period = "1961–1990"),
+  filter(monthly_precip, between(year, 1991, 2020)) |> mutate(period = "1991–2020")
+) |>
+  summarise(precip = mean(precip), .by = c(city, period, month))
+
+ggplot(precip_normals, aes(factor(month, labels = month_labels), precip, fill = period)) +
+  geom_col(position = position_dodge(width = 0.8), width = 0.75) +
+  facet_wrap(~city, ncol = 2) +
+  scale_fill_manual(values = c("1961–1990" = "#9ECAE1", "1991–2020" = "#08519C"), name = NULL) +
+  labs(x = NULL, y = "Průměrný měsíční úhrn (mm)",
+       title = "Roční chod srážek: normál 1961–1990 a 1991–2020", caption = data_caption)
+```
+
+```{r}
+#| label: heavy-precipitation
+#| fig-height: 4
+heavy_types <- data.frame(
+  type = "heavy", label = "Dny se srážkami alespoň 10 mm", var = "precip",
+  threshold = 10, direction = "above", inclusive = TRUE
+)
+heavy <- count_day_types(weather, "decade", types = heavy_types) |>
+  mutate(decade_label = decade_label(decade))
+
+ggplot(heavy, aes(decade_label, days_per_year, color = city, group = city)) +
+  geom_line(linewidth = 0.8) +
+  geom_point(size = 2) +
+  scale_color_manual(values = city_colors, name = NULL) +
+  labs(x = NULL, y = "Dní za rok", title = "Dny se srážkami alespoň 10 mm",
+       caption = data_caption)
+```
+
+U srážek je obraz mnohem méně jednoznačný než u teploty. Roční úhrny kolísají o desítky procent
+z roku na rok a trend je ve většině měst statisticky neprůkazný (nejmenší p-hodnota
+Mann-Kendallova testu je `r format_p(min(precip_trend$p_value))`). Vyšší teplota ale znamená
+vyšší výpar, takže i při podobném úhrnu srážek se krajina vysušuje rychleji.
+
+## Shrnutí
+
+- Ve všech pěti městech je statisticky významný růst teploty, v Praze
+  `r format_cz(praha_all$slope, 2, sign = TRUE)` °C za deset let od roku `r first_year` a
+  `r format_cz(praha_recent$slope, 2, sign = TRUE)` °C za deset let od roku 1981.
+- Posledních deset let je v Praze o `r format_cz(recent_anom, 1)` °C teplejších než normál
+  1961–1990.
+- Tropických dní přibývá, mrazových a ledových ubývá; tropické noci jsou v datech reanalýzy
+  stále vzácné.
+- Roční úhrn srážek nemá jasný trend, mění se spíš jeho rozložení během roku.
+
+## Metodika
+
+| Krok | Funkce | Poznámka |
+|---|---|---|
+| Stažení | `download_weather()` | po 10 letech, při HTTP 429 čeká a opakuje |
+| Čištění | `clean_weather()` | duplicity, neplatná data, hodnoty mimo fyzikální rozsah, Tmin > Tmax |
+| Normál a odchylky | `climate_normals()`, `compute_anomalies()` | měsíční nebo denní normál pro libovolné referenční období |
+| Typy dní | `count_days()`, `count_day_types()` | prahy ČHMÚ, průměr na rok u neúplných dekád |
+| Trend | `linear_trend()`, `mann_kendall()`, `sens_slope()` | Mann-Kendall s korekcí na shodné hodnoty |
+| Sezónnost | `monthly_ts()`, `stl_components()` | STL z balíčku `stats`, robustní varianta |
+
+## Omezení
+
+- **Reanalýza není stanice.** ERA5 popisuje průměr buňky 0,25°, takže nezachytí městský tepelný
+  ostrov ani místní extrémy. Maxima a počty tropických dní jsou proto nižší než na stanicích
+  ČHMÚ, trendy se ale s měřeními shodují dobře.
+- **Srážky** jsou v reanalýze nejméně spolehlivou veličinou, zejména letní bouřky.
+- **Mann-Kendallův test** předpokládá nezávislé hodnoty; meziroční autokorelace teplot může
+  p-hodnoty mírně podhodnotit.
+- Rok `r last_year + 1` není zahrnutý, protože není kompletní.
+
+**Zdroj dat:** Weather data by [Open-Meteo.com](https://open-meteo.com/), licence
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). ERA5: Hersbach, H. et al. (2020),
+*The ERA5 global reanalysis*, Copernicus Climate Change Service (C3S).
