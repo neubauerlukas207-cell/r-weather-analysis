@@ -43,6 +43,10 @@ city_colors <- c(
 month_labels <- c(
   "led", "úno", "bře", "dub", "kvě", "čvn", "čvc", "srp", "zář", "říj", "lis", "pro"
 )
+month_names <- c(
+  "leden", "únor", "březen", "duben", "květen", "červen",
+  "červenec", "srpen", "září", "říjen", "listopad", "prosinec"
+)
 data_caption <- "Data: Open-Meteo.com (ERA5, CC BY 4.0)"
 
 decade_label <- function(decade, last = last_year) {
@@ -82,7 +86,8 @@ overview <- weather |>
     missing_t = sum(is.na(tmean)),
     missing_p = sum(is.na(precip)),
     .by = city
-  )
+  ) |>
+  arrange(city)
 idx <- match(as.character(overview$city), coords$city)
 knitr::kable(
   data.frame(
@@ -178,9 +183,9 @@ ggplot(month_trends, aes(factor(month, labels = month_labels), city, fill = slop
   geom_tile(color = "white") +
   geom_text(aes(label = format_cz(slope, 1)), size = 3.2) +
   scale_fill_gradient2(low = "#2166AC", mid = "white", high = "#B2182B", midpoint = 0,
-                       name = "°C / 10 let") +
+                       name = "°C / 10 let", labels = function(x) format_cz(x, 1)) +
   scale_y_discrete(limits = rev) +
-  labs(x = NULL, y = NULL, title = "Které měsíce se otepluji nejrychleji (trend 1981–současnost)",
+  labs(x = NULL, y = NULL, title = "Které měsíce se oteplují nejrychleji (trend 1981–současnost)",
        caption = data_caption) +
   theme(panel.grid = element_blank(), legend.position = "right")
 ```
@@ -190,10 +195,10 @@ ggplot(month_trends, aes(factor(month, labels = month_labels), city, fill = slop
 praha_months <- filter(month_trends, city == "Praha") |> arrange(desc(slope))
 ```
 
-V Praze se od roku 1981 nejrychleji otepluje **`r month_labels[praha_months$month[1]]`**
+V Praze se od roku 1981 nejrychleji otepluje **`r month_names[praha_months$month[1]]`**
 (`r format_cz(praha_months$slope[1], 1, sign = TRUE)` °C za deset let) a
-**`r month_labels[praha_months$month[2]]`**, nejpomaleji
-**`r month_labels[praha_months$month[12]]`**
+**`r month_names[praha_months$month[2]]`**, nejpomaleji
+**`r month_names[praha_months$month[12]]`**
 (`r format_cz(praha_months$slope[12], 1, sign = TRUE)` °C). Měsíční průměry jsou ale mnohem
 proměnlivější než roční, takže jednotlivé měsíční trendy mají široké intervaly spolehlivosti.
 
@@ -345,8 +350,9 @@ stl_trends <- bind_rows(lapply(city_levels, function(cty) {
   data.frame(city = cty, date = parts$date, trend = parts$trend)
 })) |>
   mutate(city = factor(city, levels = city_levels))
-praha_trend_start <- mean(praha_stl$trend[format(praha_stl$date, "%Y") == first_year])
-praha_trend_end <- mean(praha_stl$trend[format(praha_stl$date, "%Y") == last_year])
+stl_years <- as.integer(format(praha_stl$date, "%Y"))
+praha_trend_start <- mean(praha_stl$trend[stl_years < first_year + 10])
+praha_trend_end <- mean(praha_stl$trend[stl_years > last_year - 10])
 
 ggplot(stl_trends, aes(date, trend, color = city)) +
   geom_line(linewidth = 0.7) +
@@ -355,8 +361,9 @@ ggplot(stl_trends, aes(date, trend, color = city)) +
        caption = data_caption)
 ```
 
-Trendová složka v Praze se posunula z `r format_cz(praha_trend_start, 1)` °C
-(`r first_year`) na `r format_cz(praha_trend_end, 1)` °C (`r last_year`). Všechna města se
+Průměr trendové složky v Praze vzrostl z `r format_cz(praha_trend_start, 1)` °C
+(`r first_year`–`r first_year + 9`) na `r format_cz(praha_trend_end, 1)` °C
+(`r last_year - 9`–`r last_year`). Všechna města se
 oteplují souběžně, liší se hlavně úrovní – České Budějovice a Plzeň jsou díky vyšší nadmořské
 výšce buněk mřížky chladnější než Brno nebo Praha.
 
@@ -440,8 +447,10 @@ ggplot(heavy, aes(decade_label, days_per_year, color = city, group = city)) +
 ```
 
 U srážek je obraz mnohem méně jednoznačný než u teploty. Roční úhrny kolísají o desítky procent
-z roku na rok a trend je ve většině měst statisticky neprůkazný (nejmenší p-hodnota
-Mann-Kendallova testu je `r format_p(min(precip_trend$p_value))`). Vyšší teplota ale znamená
+z roku na rok a trend je
+`r if (min(precip_trend$p_value) > 0.05) "v žádném z měst" else "ve většině měst"`
+statisticky neprůkazný (nejmenší p-hodnota Mann-Kendallova testu je
+`r format_p(min(precip_trend$p_value))`). Vyšší teplota ale znamená
 vyšší výpar, takže i při podobném úhrnu srážek se krajina vysušuje rychleji.
 
 ## Shrnutí
@@ -453,7 +462,8 @@ vyšší výpar, takže i při podobném úhrnu srážek se krajina vysušuje ry
   1961–1990.
 - Tropických dní přibývá, mrazových a ledových ubývá; tropické noci jsou v datech reanalýzy
   stále vzácné.
-- Roční úhrn srážek nemá jasný trend, mění se spíš jeho rozložení během roku.
+- Roční úhrn srážek nemá průkazný trend; vyšší teplota ale zvyšuje výpar, takže vody
+  v krajině ubývá i při stejném množství srážek.
 
 ## Metodika
 
@@ -470,7 +480,7 @@ vyšší výpar, takže i při podobném úhrnu srážek se krajina vysušuje ry
 
 - **Reanalýza není stanice.** ERA5 popisuje průměr buňky 0,25°, takže nezachytí městský tepelný
   ostrov ani místní extrémy. Maxima a počty tropických dní jsou proto nižší než na stanicích
-  ČHMÚ, trendy se ale s měřeními shodují dobře.
+  ČHMÚ. Dlouhodobé trendy teploty ale reanalýza zachycuje dobře.
 - **Srážky** jsou v reanalýze nejméně spolehlivou veličinou, zejména letní bouřky.
 - **Mann-Kendallův test** předpokládá nezávislé hodnoty; meziroční autokorelace teplot může
   p-hodnoty mírně podhodnotit.
