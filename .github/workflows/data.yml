@@ -1,0 +1,38 @@
+name: Stažení dat
+
+# Ruční spuštění: stáhne data z Open-Meteo stejným skriptem, jaký je v repozitáři,
+# a nabídne CSV ke stažení jako artefakt. Commit dat dělá člověk po kontrole.
+on:
+  workflow_dispatch:
+    inputs:
+      end_date:
+        description: Poslední den období (YYYY-MM-DD)
+        default: "2025-12-31"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  download:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
+      END_DATE: ${{ inputs.end_date }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: "4.6.2"
+          use-public-rspm: true
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          extra-packages: local::.
+      - name: Stažení a čištění
+        run: Rscript data-raw/download_weather.R "$END_DATE"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: weather-daily
+          path: data/weather_daily.csv
+          if-no-files-found: error
