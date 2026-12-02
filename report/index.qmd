@@ -379,10 +379,9 @@ ggplot(annual, aes(year, precip)) +
 #| label: precipitation-trends
 precip_trend <- trend_summary(annual, "precip")
 period_mean <- function(years, data = annual) {
-  data |>
-    filter(year %in% years) |>
-    summarise(precip = mean(precip), .by = city) |>
-    arrange(city)
+  data[data$year %in% years, ] |>
+    summarise(precip = mean(.data$precip), .by = "city") |>
+    arrange(.data$city)
 }
 normal_precip <- period_mean(1961:1990)
 recent_precip <- period_mean(1991:2020)
