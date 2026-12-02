@@ -5,3 +5,4 @@
 ^_site$
 ^README\.md$
 ^LICENSE\.md$
+^tests/mutation$

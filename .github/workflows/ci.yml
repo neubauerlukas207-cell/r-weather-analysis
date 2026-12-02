@@ -39,6 +39,8 @@ jobs:
       - name: Testy (testthat)
         shell: Rscript {0}
         run: testthat::test_local(reporter = "progress", stop_on_failure = TRUE)
+      - name: Kontrola testů mutacemi
+        run: bash tests/mutation/run.sh
       - uses: quarto-dev/quarto-actions/setup@v2
         with:
           version: 1.11.9

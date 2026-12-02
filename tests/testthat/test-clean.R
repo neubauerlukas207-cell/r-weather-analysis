@@ -24,11 +24,11 @@ test_that("clean_weather removes duplicates and invalid dates", {
 })
 
 test_that("clean_weather replaces implausible values with NA", {
-  raw <- make_days("Praha", "2000-07-01", "2000-07-05",
-                   tmax = c(25, 60, 20, 30, 20),
-                   tmin = c(15, 15, 22, 10, 10),
-                   tmean = c(20, 20, 21, 35, 15),
-                   precip = c(0, 5, -1, 400, 300))
+  raw <- make_days("Praha", "2000-07-01", "2000-07-06",
+                   tmax = c(25, 60, 20, 30, 20, 5),
+                   tmin = c(15, 15, 22, 10, 10, 5),
+                   tmean = c(20, 20, 21, 35, 15, 5),
+                   precip = c(0, 5, -1, 400, 300, 0))
   out <- clean_weather(raw)
   # den 2: tmax mimo rozsah
   expect_true(is.na(out$tmax[2]))
@@ -39,7 +39,9 @@ test_that("clean_weather replaces implausible values with NA", {
   expect_true(is.na(out$tmean[4]))
   expect_equal(out$tmax[4], 30)
   # srážky: záporné a extrémní pryč, hranice 300 mm ještě platí
-  expect_equal(out$precip, c(0, 5, NA, NA, 300))
+  expect_equal(out$precip, c(0, 5, NA, NA, 300, 0))
+  # den 6: tmin == tmax (celý den stejná teplota) je platný
+  expect_equal(unlist(out[6, c("tmax", "tmin", "tmean")]), c(tmax = 5, tmin = 5, tmean = 5))
   # platný den zůstal beze změny
   expect_equal(unlist(out[1, c("tmax", "tmin", "tmean", "precip")]),
                c(tmax = 25, tmin = 15, tmean = 20, precip = 0))
