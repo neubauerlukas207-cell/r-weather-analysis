@@ -1,0 +1,25 @@
+# R
+.Rproj.user/
+.Rhistory
+.RData
+.Ruserdata
+*.Rproj
+renv/library/
+renv/staging/
+
+# Quarto / výstupy reportu
+/.quarto/
+report/.quarto/
+report/*_files/
+report/index.html
+_site/
+
+# OS a editory
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# tajné soubory
+.env
+.Renviron

@@ -1,0 +1,30 @@
+Package: czweather
+Title: Long-Term Weather Analysis for Czech Cities
+Version: 0.1.0
+Authors@R:
+    person("neubauerlukas207-cell",
+           email = "337039791+neubauerlukas207-cell@users.noreply.github.com",
+           role = c("aut", "cre"))
+Description: Downloads daily ERA5 reanalysis data from the Open-Meteo
+    Historical Weather API and provides tested helpers for cleaning the data,
+    computing climate normals and anomalies, counting threshold days
+    (tropical, frost, ...) and estimating trends (linear regression,
+    Mann-Kendall test, Sen's slope).
+License: MIT + file LICENSE
+Encoding: UTF-8
+Depends:
+    R (>= 4.3)
+Imports:
+    curl,
+    dplyr (>= 1.1.0),
+    jsonlite,
+    rlang,
+    stats,
+    utils
+Suggests:
+    ggplot2 (>= 3.5.0),
+    knitr,
+    rmarkdown,
+    testthat (>= 3.0.0),
+    tidyr
+Config/testthat/edition: 3

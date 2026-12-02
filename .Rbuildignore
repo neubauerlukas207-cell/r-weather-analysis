@@ -1,0 +1,7 @@
+^\.github$
+^\.lintr$
+^data-raw$
+^report$
+^_site$
+^README\.md$
+^LICENSE\.md$
